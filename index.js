@@ -89,7 +89,17 @@ async function writeJson(file, value) {
 /** Keep only the shape this plugin understands. */
 function normalizeTargets(document) {
   const base = emptyTargets()
-  const sessions = document && typeof document.sessions === 'object' && document.sessions !== null ? document.sessions : base.sessions
+  const source = document && typeof document.sessions === 'object' && document.sessions !== null ? document.sessions : base.sessions
+  const sessions = {}
+  for (const [key, value] of Object.entries(source)) {
+    const entry = value && typeof value === 'object' ? value : {}
+    sessions[key] = {
+      ...entry,
+      systems: Array.isArray(entry.systems) ? entry.systems : [],
+      // A file written before the switch existed means "use the window".
+      manual: entry.manual === true,
+    }
+  }
   const lastUsed = document && Array.isArray(document.lastUsed) ? document.lastUsed : null
   return { version: 1, sessions, lastUsed }
 }
@@ -268,7 +278,8 @@ async function dispatch(ctx, store, method, args) {
     return {
       presetId: PRESET_ID,
       cards,
-      config: entry && Array.isArray(entry.systems) ? entry.systems : null,
+      config: entry && Array.isArray(entry.systems) && entry.systems.length > 0 ? entry.systems : null,
+      manual: entry !== undefined && entry.manual === true,
       lastUsed: document.lastUsed,
       updatedAt: entry ? String(entry.updatedAt ?? '') : '',
       files: { targets: targetsFile(), repositories: repositoriesFile() },
@@ -279,13 +290,40 @@ async function dispatch(ctx, store, method, args) {
     if (sessionId === '') throw new Error('Не указана сессия')
     const cards = await readCards()
     const systems = normalizeSystems(args.systems, cards)
-    const saved = { systems, updatedAt: new Date().toISOString() }
+    const updatedAt = new Date().toISOString()
+    const wantsManual = typeof args.manual === 'boolean' ? args.manual : null
+    let manual = wantsManual === true
     await store.mutate((current) => {
-      const sessions = { ...current.sessions, [sessionId]: saved }
+      const previous = current.sessions[sessionId]
+      // A save that says nothing about the switch keeps the current mode.
+      manual = wantsManual === null ? previous !== undefined && previous.manual === true : wantsManual
+      const sessions = { ...current.sessions, [sessionId]: { systems, manual, updatedAt } }
       const ordered = Object.entries(sessions).sort((left, right) => String(right[1]?.updatedAt ?? '').localeCompare(String(left[1]?.updatedAt ?? '')))
       return { version: 1, sessions: Object.fromEntries(ordered.slice(0, SESSION_LIMIT)), lastUsed: systems }
     })
-    return { sessionId, systems, updatedAt: saved.updatedAt }
+    return { sessionId, systems, manual, updatedAt }
+  }
+  if (method === 'mode') {
+    const sessionId = cleanSessionId(args.sessionId)
+    if (sessionId === '') throw new Error('Не указана сессия')
+    if (typeof args.manual !== 'boolean') throw new Error('Не указан ручной режим')
+    const manual = args.manual
+    const updatedAt = new Date().toISOString()
+    await store.mutate((current) => {
+      const previous = current.sessions[sessionId]
+      // The switch changes its own field only: the systems the person saved
+      // for this session must survive turning manual mode on or off.
+      const entry = {
+        ...(previous && typeof previous === 'object' ? previous : {}),
+        systems: previous && Array.isArray(previous.systems) ? previous.systems : [],
+        manual,
+        updatedAt,
+      }
+      const sessions = { ...current.sessions, [sessionId]: entry }
+      const ordered = Object.entries(sessions).sort((left, right) => String(right[1]?.updatedAt ?? '').localeCompare(String(left[1]?.updatedAt ?? '')))
+      return { version: 1, sessions: Object.fromEntries(ordered.slice(0, SESSION_LIMIT)), lastUsed: current.lastUsed }
+    })
+    return { sessionId, manual, updatedAt }
   }
   if (method === 'clear') {
     const sessionId = cleanSessionId(args.sessionId)
@@ -387,6 +425,19 @@ function notConfigured(sessionId) {
   }
 }
 
+/** The answer for a session whose person sets systems and paths in the chat. */
+function manualTargets() {
+  return {
+    configured: false,
+    manual: true,
+    systems: [],
+    problems: [],
+    message:
+      'Ручной режим: системы и пути задаёт человек в чате. Спроси, какие репозитории сравнивать, и работай по ним; ' +
+      'окно не требуется',
+  }
+}
+
 /** Build the model-visible answer from the stored systems. */
 function describeTargets(systems, cards) {
   const problems = cardProblems(systems, cards)
@@ -411,10 +462,11 @@ function registerTool(tools) {
     name: 'gap_targets',
     description:
       'Return the systems this GAP-analysis session compares (two or more): the user-given name of each system and the ' +
-      'repositories chosen for it, in the order the user set them. Call it as the first step of the run. When configured is ' +
-      'false, no systems are set for this session: stop and ask the user to fill the «Системы для GAP-анализа» window. Paths ' +
-      'to the code are not returned here: resolve them with csdd_repositories_prepare by the repository name. If problems is ' +
-      'not empty, stop the run.',
+      'repositories chosen for it, in the order the user set them. Call it as the first step of the run. When manual is ' +
+      'true, the person names the systems and their repositories in the chat: ask which repositories to compare and ' +
+      'use the answer as given, no window is needed. When configured is false, no systems are set for this session: ' +
+      'stop and ask the user to fill the «Системы для GAP-анализа» window. Paths to the code are not returned here: ' +
+      'resolve them with csdd_repositories_prepare by the repository name. If problems is not empty, stop the run.',
     // An object-rooted schema without arguments: DSH asserts the object root
     // (assertObjectJsonSchema), and a bare `{}` is rejected by that contract.
     parameters: {
@@ -429,6 +481,7 @@ function registerTool(tools) {
         required: ['configured', 'message', 'systems', 'problems'],
         properties: {
           configured: { type: 'boolean' },
+          manual: { type: 'boolean' },
           message: { type: 'string' },
           systems: {
             type: 'array',
@@ -468,6 +521,9 @@ function registerTool(tools) {
       if (sessionId === '') throw new Error('gap_targets вызывается только из сессии агента')
       const document = await store.read()
       const entry = document.sessions[sessionId]
+      // Manual mode wins over a stored window choice: the person sets the
+      // systems in the chat, so the window's data is not what the run uses.
+      if (entry !== undefined && entry.manual === true) return manualTargets()
       if (!entry || !Array.isArray(entry.systems) || entry.systems.length < MIN_SYSTEMS) return notConfigured(sessionId)
       const cards = await readCards()
       const problems = cardProblems(entry.systems, cards)

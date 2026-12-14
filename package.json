@@ -1,6 +1,6 @@
 {
   "name": "dsh-gap-analyst-v5",
-  "version": "5.0.2",
+  "version": "5.1.0",
   "private": true,
   "type": "module",
   "description": "GAP аналитик v5 одним бандлом: окно выбора сверяемых систем (двух и более), инструмент gap_targets и пресет gap-analyst-v5 со скиллом tz-coverage-table; требует установленный бандл csdd-analyst-v7",

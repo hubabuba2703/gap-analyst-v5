@@ -146,6 +146,133 @@ check(
 )
 check('dependency: problem says the GAP bundle need not be reinstalled', problem.reason.includes('переустанавливать'), problem.reason)
 
+// 6. Manual mode: the stored switch, the /gap-analyst route and the tool answer.
+const { Readable } = await import('node:stream')
+
+/** Mount the Host half over a fake web server and post one window request. */
+function createRoute() {
+  let handler = null
+  const webServer = {
+    register: (descriptor) => {
+      handler = descriptor.handler
+      return () => {}
+    },
+  }
+  module.apply(
+    {
+      get: () => undefined,
+      inject: (_names, callback) => callback({ webServer, effect: (effect) => effect() }),
+    },
+    {},
+  )
+  return async (payload) => {
+    const request = Readable.from([Buffer.from(JSON.stringify(payload), 'utf8')])
+    request.method = 'POST'
+    request.headers = { 'content-type': 'application/json' }
+    const response = {
+      status: 0,
+      body: '',
+      headersSent: false,
+      writableEnded: false,
+      setHeader() {},
+      writeHead(status) {
+        this.status = status
+        this.headersSent = true
+      },
+      end(body) {
+        this.body = body === undefined ? '' : String(body)
+        this.writableEnded = true
+      },
+    }
+    await handler(request, response)
+    return JSON.parse(response.body)
+  }
+}
+
+/** Mount the tool half over a fake tool registry and return `gap_targets`. */
+function captureTool() {
+  let definition = null
+  const tools = {
+    register: (candidate) => {
+      definition = candidate
+      return () => {}
+    },
+    // The dependency guard must see the repository tool as mounted.
+    get: () => ({ name: 'csdd_repositories_prepare' }),
+  }
+  module.apply({ inject: (_names, callback) => callback({ tools, effect: (effect) => effect() }) }, { role: 'tool' })
+  return definition
+}
+
+const post = createRoute()
+
+// A record written before the switch existed reads as manual: false.
+await writeFile(
+  path.join(home, 'gap-targets.json'),
+  JSON.stringify(
+    { version: 1, sessions: { 'session-old': { systems: goodPair, updatedAt: '2026-12-11T10:00:00.000Z' } }, lastUsed: null },
+    null,
+    2,
+  ),
+  'utf8',
+)
+const legacy = await store.read()
+check('manual: legacy record reads manual false', legacy.sessions['session-old'].manual === false, JSON.stringify(legacy.sessions['session-old']))
+check('manual: legacy record keeps its systems', legacy.sessions['session-old'].systems.length === 2, JSON.stringify(legacy.sessions['session-old']))
+
+// The switch is stored without taking the systems away.
+const switched = await post({ method: 'mode', args: { sessionId: 'session-old', manual: true } })
+check('manual: mode answers with the new value', switched.ok === true && switched.value.manual === true && switched.value.sessionId === 'session-old', JSON.stringify(switched))
+const afterMode = await store.read()
+check('manual: mode keeps the saved systems', afterMode.sessions['session-old'].systems.length === 2 && afterMode.sessions['session-old'].systems[0].name === 'ТКП-3', JSON.stringify(afterMode.sessions['session-old']))
+check('manual: mode stores the switch', afterMode.sessions['session-old'].manual === true, JSON.stringify(afterMode.sessions['session-old']))
+
+// A session without systems gets a record with an empty list.
+const created = await post({ method: 'mode', args: { sessionId: 'session-manual', manual: true } })
+const createdDoc = await store.read()
+check(
+  'manual: mode creates a record with empty systems',
+  created.ok === true && Array.isArray(createdDoc.sessions['session-manual'].systems) && createdDoc.sessions['session-manual'].systems.length === 0,
+  JSON.stringify(createdDoc.sessions['session-manual']),
+)
+
+// `state` reports the switch; `save` takes it together with the systems.
+const stateAnswer = await post({ method: 'state', args: { sessionId: 'session-manual' } })
+check('manual: state returns manual', stateAnswer.ok === true && stateAnswer.value.manual === true, JSON.stringify(stateAnswer.value))
+check('manual: state without systems has no config', stateAnswer.value.config === null, JSON.stringify(stateAnswer.value.config))
+const savedAnswer = await post({ method: 'save', args: { sessionId: 'session-manual', systems: goodPair, manual: false } })
+const afterSecondSave = await store.read()
+check(
+  'manual: save takes manual with the systems',
+  savedAnswer.ok === true && afterSecondSave.sessions['session-manual'].manual === false && afterSecondSave.sessions['session-manual'].systems.length === 2,
+  JSON.stringify(afterSecondSave.sessions['session-manual']),
+)
+
+// The tool branch: manual wins over stored systems, an absent record keeps the old answer.
+const tool = captureTool()
+check(
+  'manual: output schema allows optional manual',
+  tool.output.schema.properties.manual?.type === 'boolean' && !tool.output.schema.required.includes('manual'),
+  JSON.stringify(tool.output.schema.required),
+)
+const manualAnswer = await tool.execute({}, { agent: { session: { id: 'session-old' } } })
+check(
+  'manual: gap_targets returns manual true without systems',
+  manualAnswer.configured === false && manualAnswer.manual === true && Array.isArray(manualAnswer.systems) && manualAnswer.systems.length === 0,
+  JSON.stringify(manualAnswer),
+)
+check(
+  'manual: gap_targets asks the person for repositories',
+  manualAnswer.message.includes('Ручной режим') && manualAnswer.message.includes('репозитории'),
+  manualAnswer.message,
+)
+const absentAnswer = await tool.execute({}, { agent: { session: { id: 'session-absent' } } })
+check(
+  'manual: gap_targets without a record keeps the old answer',
+  absentAnswer.configured === false && absentAnswer.manual === undefined && absentAnswer.message.includes('не заданы'),
+  JSON.stringify(absentAnswer),
+)
+
 console.log('')
 if (failures.length === 0) {
   console.log('ALL CHECKS PASSED')

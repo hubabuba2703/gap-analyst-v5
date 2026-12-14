@@ -48,14 +48,15 @@ window.__ModuleLoader__.load({
     }
 
     const STYLE = `
-/* Chip: shrink to its own text and sit on the input card's left edge, never
-   wider than that card. The composer variables come from the conversation
-   shell, with plain fallbacks for the hero occurrence. */
-.gapanalyst-chip {
+/* The dock row: the chip shrinks to its own text on the input card's left
+   edge, and the manual switch rides the card's right edge. The composer
+   variables come from the conversation shell, with plain fallbacks for the
+   hero occurrence. */
+.gapanalyst-dock {
   align-self: flex-start;
   box-sizing: border-box;
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
-  width: fit-content;
+  width: 100%;
   max-width: min(
     calc(100% - 2 * var(--dsh-composer-side-clearance, 16px)),
     var(--dsh-composer-card-max-width, 100%)
@@ -64,6 +65,11 @@ window.__ModuleLoader__.load({
     var(--dsh-composer-side-clearance, 16px),
     calc((100% - var(--dsh-composer-card-max-width, 100%)) / 2)
   );
+}
+.gapanalyst-chip {
+  box-sizing: border-box;
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  min-width: 0;
   padding: 4px 8px 4px 10px;
   border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px;
   background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary);
@@ -76,6 +82,22 @@ window.__ModuleLoader__.load({
 .gapanalyst-chip-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .gapanalyst-chip-value.is-empty { color: var(--dsw-alias-state-warn-primary); }
 .gapanalyst-chip-value.is-error { color: var(--dsw-alias-state-error-primary); }
+.gapanalyst-chip-error { flex: 1 1 100%; color: var(--dsw-alias-state-error-primary); font-size: 12px; line-height: 16px; }
+
+/* The manual-mode switch: one control, mounted in the dock and in the window. */
+.gapanalyst-toggle {
+  display: inline-flex; flex: none; align-items: center; gap: 6px;
+  padding: 2px 6px; border-radius: 8px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12.5px; line-height: 18px; white-space: nowrap;
+  cursor: pointer; user-select: none;
+}
+.gapanalyst-toggle:hover { color: var(--dsw-alias-label-primary); }
+.gapanalyst-toggle.is-dock { margin-inline-start: auto; }
+.gapanalyst-toggle.is-busy { opacity: 0.55; cursor: default; }
+.gapanalyst-toggle:focus-within { outline: 2px solid #1f6feb; outline-offset: 1px; }
+.gapanalyst-toggle-input { width: 14px; height: 14px; margin: 0; accent-color: #1f6feb; cursor: pointer; }
+.gapanalyst-toggle-input:disabled { cursor: default; }
 
 /* Window: a left-anchored sheet of the chat column. */
 .gapanalyst-backdrop { position: fixed; inset: 0; z-index: 9000; background: var(--dsw-alias-bg-mask-1, rgba(0, 0, 0, 0.4)); }
@@ -92,6 +114,8 @@ window.__ModuleLoader__.load({
 .gapanalyst-dialog:focus { outline: none; }
 .gapanalyst-dialog *, .gapanalyst-dialog *::before, .gapanalyst-dialog *::after { box-sizing: border-box; }
 .gapanalyst-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.gapanalyst-head-actions { display: flex; flex: none; align-items: center; gap: 8px; }
+.gapanalyst-manual-hint { color: var(--dsw-alias-state-warn-primary); }
 .gapanalyst-title { margin: 0; font-size: 14px; font-weight: 600; line-height: 22px; }
 .gapanalyst-grid {
   display: grid; gap: 10px; align-items: start;
@@ -205,6 +229,8 @@ window.__ModuleLoader__.load({
       loaded: false,
       cards: [],
       config: null,
+      manual: false,
+      manualSaving: false,
       lastUsed: null,
       open: false,
       draft: null,
@@ -356,7 +382,7 @@ window.__ModuleLoader__.load({
 
     async function load(sessionId) {
       const generation = state.generation + 1
-      patch({ generation, sessionId, loading: true, error: '', errorIndex: -1 })
+      patch({ generation, sessionId, loading: true, error: '', errorIndex: -1, manualSaving: false })
       const response = await call('state', { sessionId })
       if (state.generation !== generation) return
       if (!response.ok) {
@@ -367,6 +393,7 @@ window.__ModuleLoader__.load({
           loaded: false,
           cards: [],
           config: null,
+          manual: false,
           lastUsed: null,
           error: (response.error && response.error.message) || 'Не удалось прочитать настройки GAP-анализа.',
         })
@@ -378,6 +405,7 @@ window.__ModuleLoader__.load({
         loaded: true,
         cards: Array.isArray(value.cards) ? value.cards : [],
         config: Array.isArray(value.config) ? value.config : null,
+        manual: value.manual === true,
         lastUsed: Array.isArray(value.lastUsed) ? value.lastUsed : null,
       })
     }
@@ -454,6 +482,31 @@ window.__ModuleLoader__.load({
       // window opened right after a clear starts from empty blocks instead of
       // the systems the user just removed.
       patch({ saving: false, config: null, lastUsed: null, open: false, draft: null })
+    }
+
+    /**
+     * Switch manual mode. The Host owns the value, so the control follows the
+     * answer and a failure puts the previous state back with a message.
+     */
+    async function setManual(value) {
+      if (state.sessionId === null || !state.loaded || state.manualSaving) return
+      const generation = state.generation
+      const previous = state.manual
+      const wanted = value === true
+      patch({ manual: wanted, manualSaving: true, error: '', errorIndex: -1 })
+      const response = await call('mode', { sessionId: state.sessionId, manual: wanted })
+      // Another session took over while the switch was in flight: its state wins.
+      if (state.generation !== generation) return
+      if (!response.ok) {
+        patch({
+          manual: previous,
+          manualSaving: false,
+          error: (response.error && response.error.message) || 'Не удалось переключить ручной режим.',
+        })
+        return
+      }
+      const saved = response.value && typeof response.value.manual === 'boolean' ? response.value.manual : wanted
+      patch({ manual: saved, manualSaving: false })
     }
 
     /**
@@ -559,6 +612,31 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * The manual-mode switch. The dock and the window mount the same component
+     * over one shared store, so both controls always show the same state.
+     */
+    function ManualToggle(props) {
+      const busy = props.busy === true
+      const disabled = busy || props.disabled === true
+      return h(
+        'label',
+        {
+          className: `gapanalyst-toggle${props.dock === true ? ' is-dock' : ''}${busy ? ' is-busy' : ''}`,
+          title: 'Ручной ввод: системы и пути задаёт человек в чате, настройки окна не используются',
+          'data-gap-analyst-manual': props.dock === true ? 'dock' : 'dialog',
+        },
+        h('input', {
+          className: 'gapanalyst-toggle-input',
+          type: 'checkbox',
+          checked: props.checked === true,
+          disabled,
+          onChange: (event) => props.onChange(event.target.checked),
+        }),
+        h('span', null, 'Ручной ввод'),
+      )
+    }
+
+    /**
      * Bind one slot component to the session's preset.
      *
      * Several slots may host this plugin for the same session, so the store
@@ -589,6 +667,7 @@ window.__ModuleLoader__.load({
       if (!ours) return null
       const current = store.sessionId === sessionId ? store.config : null
       const failed = store.sessionId === sessionId && !store.loaded && store.error !== ''
+      const ready = store.sessionId === sessionId && store.loaded
       const busy = store.loading && !store.loaded
       const names = current === null ? [] : current.map((system) => system.name)
       const text = names.length === 0 ? 'не заданы' : names.join(' ↔ ')
@@ -596,17 +675,32 @@ window.__ModuleLoader__.load({
       const valueClass = failed
         ? 'gapanalyst-chip-value is-error'
         : current === null && !busy ? 'gapanalyst-chip-value is-empty' : 'gapanalyst-chip-value'
+      // A failed switch belongs to the dock while the window is closed; with
+      // the window open its own alert shows the message.
+      const switchError = ready && !store.open && store.error !== ''
       return h(
         'div',
-        { className: 'gapanalyst-chip' },
+        { className: 'gapanalyst-dock' },
         h('style', null, STYLE),
-        h('span', { className: 'gapanalyst-chip-title' }, 'Системы для GAP-анализа:'),
-        h('span', { className: valueClass, title: shown }, shown),
         h(
-          'button',
-          { type: 'button', className: 'gapanalyst-btn', onClick: () => void openDialog(), disabled: busy },
-          failed ? 'Повторить' : current === null ? 'Задать' : 'Изменить',
+          'div',
+          { className: 'gapanalyst-chip' },
+          h('span', { className: 'gapanalyst-chip-title' }, 'Системы для GAP-анализа:'),
+          h('span', { className: valueClass, title: shown }, shown),
+          h(
+            'button',
+            { type: 'button', className: 'gapanalyst-btn', onClick: () => void openDialog(), disabled: busy },
+            failed ? 'Повторить' : current === null ? 'Задать' : 'Изменить',
+          ),
         ),
+        h(ManualToggle, {
+          dock: true,
+          checked: ready && store.manual === true,
+          disabled: !ready || busy,
+          busy: store.manualSaving === true,
+          onChange: (value) => void setManual(value),
+        }),
+        switchError ? h('span', { className: 'gapanalyst-chip-error', role: 'alert' }, store.error) : null,
       )
     }
 
@@ -941,8 +1035,27 @@ window.__ModuleLoader__.load({
             'div',
             { className: 'gapanalyst-head' },
             h('h2', { className: 'gapanalyst-title' }, 'Системы для GAP-анализа'),
-            h(IconButton, { icon: 'close', label: 'Закрыть окно', disabled: busy, onClick: closeDialog }),
+            h(
+              'div',
+              { className: 'gapanalyst-head-actions' },
+              h(ManualToggle, {
+                checked: store.manual === true,
+                disabled: busy || reading || loadFailed,
+                busy: store.manualSaving === true,
+                onChange: (value) => void setManual(value),
+              }),
+              h(IconButton, { icon: 'close', label: 'Закрыть окно', disabled: busy, onClick: closeDialog }),
+            ),
           ),
+          // The window stays usable in manual mode, but its choice is no longer
+          // what the run reads: say so where the person is about to pick.
+          store.manual === true
+            ? h(
+                'p',
+                { className: 'gapanalyst-empty gapanalyst-manual-hint' },
+                'Включён ручной ввод: выбор систем в этом окне не будет использован — системы и пути человек задаёт в чате.',
+              )
+            : null,
           // Pinned under the title: the block a message talks about is what
           // scrolls, so the reason must not scroll away with it.
           loadFailed || store.error === ''
