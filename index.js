@@ -415,7 +415,13 @@ function registerTool(tools) {
       'false, no systems are set for this session: stop and ask the user to fill the «Системы для GAP-анализа» window. Paths ' +
       'to the code are not returned here: resolve them with csdd_repositories_prepare by the repository name. If problems is ' +
       'not empty, stop the run.',
-    parameters: {},
+    // An object-rooted schema without arguments: DSH asserts the object root
+    // (assertObjectJsonSchema), and a bare `{}` is rejected by that contract.
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {},
+    },
     output: {
       schema: {
         type: 'object',

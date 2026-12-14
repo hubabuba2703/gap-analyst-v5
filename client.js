@@ -383,7 +383,11 @@ window.__ModuleLoader__.load({
     }
 
     async function openDialog() {
-      if (state.sessionId !== null && !state.loaded && !state.loading) await load(state.sessionId)
+      // The card list belongs to the repository settings page, which may have
+      // added or removed a repository since the last read. Ask the Host on every
+      // opening: a cached list would hide a repository added after the first open
+      // until the page is reloaded.
+      if (state.sessionId !== null && !state.loading) await load(state.sessionId)
       // A failed read keeps its message: it is what the window has to show.
       const failed = !state.loaded && state.error !== ''
       patch({
