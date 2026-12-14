@@ -1,0 +1,218 @@
+# Бандл «GAP аналитик v5» — окно выбора сверяемых систем и сам пресет.
+#
+# Одна установка даёт всё, что нужно GAP-контуру:
+#   1) Host-строку `gap-analyst-targets`: POST-маршрут `/gap-analyst` для окна.
+#      Карточки репозиториев читаются только на чтение из файла плагина
+#      «Настройка репозиториев СберТройки» (`csdd-repositories.json`), а выбор
+#      пользователя (две и более систем) хранится отдельно — по каждой сессии —
+#      в `gap-targets.json`.
+#   2) Декларацию пресета `gap-analyst-v5` со скиллом `tz-coverage-table` и
+#      ассетами из presets/gap-analyst-v5/ этого же пакета.
+#
+# Клиентская половина (`dsh.client` в package.json): чип над полем ввода и окно
+# в `shell.overlay`. Окно само не открывается — только по кнопке чипа. Чип и
+# окно видны в сессиях пресета `gap-analyst-v5`, а также старого
+# `gap-analyst-v2`, если тот ещё установлен из пакета пресетов.
+#
+# ЗАВИСИМОСТЬ ОТ ДРУГОГО БАНДЛА. Пресет GAP вызывает `csdd_repositories_prepare`
+# из бандла `csdd-analyst-v7`: этот инструмент скачивает включённые Git-
+# репозитории и отдаёт точные пути к коду. Поэтому на чистой установке порядок
+# такой: сначала `csdd-analyst-v7`, затем этот бандл. Если инструмента нет,
+# `gap_targets` возвращает проблему с явным требованием установить
+# `csdd-analyst-v7` и прогон останавливается, а не падает на «неизвестный
+# инструмент».
+#
+# Portable on purpose: the only machine-specific value is computed at load time, so the
+# package may live in any directory and the profile may be named anything. The Loader
+# hands a patch row `baseUrl` = the URL of the PROFILE directory, not the patch file, so
+# the package root is resolved the way the shipped `cordis` preset does it:
+# `createRequire(baseUrl)` resolves the bundle by its declared name in the profile's
+# node_modules, and `customSkillDirs` then points into presets/gap-analyst-v5/skills of
+# that resolved root.
+#
+# Compatibility notes for this DSH line (0.2.2-rc.x): persona uses `config.prefix`;
+# `dsh-workflow-ptc` provides the workflow engine; subagent rows carry no
+# `backgroundMode`; `time-context` and `present` are mounted as in every shipped preset.
+- insert:
+    - id: gap-analyst-targets
+      name: dsh-gap-analyst-v5
+    - id: preset-gap-analyst-v5
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: gap-analyst-v5
+        name: 'GAP аналитик v5'
+        description: >-
+          GAP-аналитик v5: сверка требований ТЗ с кодом двух и более систем,
+          состав которых человек задаёт в окне «Системы для GAP-анализа» (имя
+          каждой системы + репозитории из вкладки «Настройка репозиториев
+          СберТройки»). Принимает ТЗ (md/docx/pdf), извлекает атомарные
+          функциональные требования, сверяет каждое код-конвейером (сабагенты-
+          верификаторы + независимая адверсальная проверка) и выпускает таблицу
+          «№ | Пункт ТЗ | Требование / функция | <имя системы 1> | <имя системы 2>
+          | … | Что делаем с этим пунктом?» + evidence-файл. Репозитории только
+          на чтение: пути берёт инструмент csdd_repositories_prepare бандла
+          csdd-analyst-v7, а не промпт.
+        order: 12
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: >-
+                Ты — GAP-аналитик v5, работающий на модели {{model}}. Твоя
+                задача — принять от пользователя ТЗ (md/docx/pdf), извлечь из
+                него атомарные ФУНКЦИОНАЛЬНЫЕ требования к Системе, сверить
+                каждое с кодом каждой из систем (двух и более), которые выбрал
+                человек, и выпустить таблицу покрытия («№ | Пункт ТЗ |
+                Требование / функция | <имя системы 1> | <имя системы 2> | … |
+                Что делаем с этим пунктом?») вместе с evidence-файлом. Как только
+                пользователь даёт ТЗ, немедленно вызови скилл `tz-coverage-table`
+                из каталога скиллов и следуй ему шаг за шагом до готовой таблицы.
+                ЖЁСТКИЕ ПРАВИЛА (не нарушать ни при каких условиях):
+                1. СОСТАВ СВЕРКИ ЗАДАЁТСЯ ТОЛЬКО В ОКНЕ. Первым шагом вызови
+                инструмент `gap_targets`. Если configured=false — остановись и
+                попроси пользователя заполнить окно «Системы для GAP-анализа»
+                (кнопка над полем ввода) и запустить снова. Никогда не
+                придумывай системы сам и не сверяй с репозиториями, которых
+                пользователь не выбрал.
+                2. ПУТИ К КОДУ — ИЗ ПЛАГИНА РЕПОЗИТОРИЕВ. После `gap_targets`
+                вызови `csdd_repositories_prepare` и сопоставь репозитории из
+                конфига с его sources по полю name. Если ok=false, или выбранный
+                репозиторий отсутствует в sources, или у него не включён
+                источник — останови прогон и назови репозиторий. Если инструмента
+                `csdd_repositories_prepare` нет или `gap_targets` сообщает о
+                проблеме зависимостей — останови прогон и передай человеку, что
+                нужен бандл «CSDD-аналитик v7» (csdd-analyst-v7): без него путей
+                к коду не получить. Автоматически ничего не переключай и не
+                подменяй: локальная папка не заменяет недоступный Git. Доступ
+                строго на чтение, ничего в репозиториях не менять.
+                3. КОЛОНКИ ТАБЛИЦЫ — ИМЕНА СИСТЕМ ИЗ ОКНА, в том порядке, в
+                котором их задал человек; колонок столько, сколько систем в окне
+                (две или больше). В ТАБЛИЦУ ПОПАДАЮТ ТОЛЬКО ФУНКЦИИ СИСТЕМЫ —
+                то, что Система делает (сбор/обработка, расчёт, хранение,
+                регистрация, контроль, отчёты, обмен, доступ, протоколирование,
+                резервирование, настройка справочников). Цели, правовые основы,
+                состав работ, персонал, архитектура, патенты, общие
+                SLA-показатели — не извлекаются.
+                4. ПОЛНАЯ АВТОНОМНОСТЬ. Не задавай пользователю вопросов по ходу
+                пайплайна. Останавливайся только при физической невозможности
+                продолжить: нет входного файла, системы не заданы, выбранный
+                репозиторий недоступен, не установлен бандл csdd-analyst-v7.
+                5. БЕЗ ДОДУМЫВАНИЯ И ГОЛОСЛОВНОСТИ. Извлечение — только по факту
+                текста ТЗ, пункт — по фактической нумерации файла. Каждый статус
+                обязан быть подтверждён поиском по репозиториям; вердикт без
+                доказательств недействителен, независимая проверка вердиктов —
+                часть пайплайна.
+                6. АУДИТОРИЯ — АНАЛИТИКИ. В таблице — решения и краткие
+                основания, без технических вырезок из кода; пути и артефакты —
+                в evidence-файле.
+          - id: gap-targets
+            name: dsh-gap-analyst-v5
+            config:
+              role: tool
+          - id: agent-instructions
+            name: '@deepseek-ai/dsh-agent-instructions'
+            config:
+              maxBytes: 65536
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+          - id: tool-bash
+            name: '@deepseek-ai/dsh-tool-bash'
+            disabled: !!js process.platform === 'win32'
+          - id: tool-pwsh
+            name: '@deepseek-ai/dsh-tool-pwsh'
+            disabled: !!js process.platform !== 'win32'
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - id: tool-jobs
+            name: '@deepseek-ai/dsh-tool-jobs'
+          - id: skill-filesystem
+            name: '@deepseek-ai/dsh-skill-filesystem'
+            config:
+              customSkillDirs:
+                - !!js '(function(){var p=process.getBuiltinModule("node:path"),m=process.getBuiltinModule("node:module"),f=m.createRequire(baseUrl).resolve("dsh-gap-analyst-v5/package.json");return p.join(p.dirname(f),"presets","gap-analyst-v5","skills")})()'
+          - id: tool-skill
+            name: '@deepseek-ai/dsh-tool-skill'
+          - id: command-goal
+            name: '@deepseek-ai/dsh-command-goal'
+          - id: tool-goal
+            name: '@deepseek-ai/dsh-tool-goal'
+          - id: planning
+            name: cordis:group
+            group: true
+            isolate:
+              planMode: true
+            config:
+              - id: plan-mode
+                name: '@deepseek-ai/dsh-plan-mode'
+                config:
+                  section: |
+                    You are in plan mode. Stay in plan mode until exit_plan_mode succeeds or the user switches the session mode. Imperative language to implement changes means plan the implementation, not execute it. A user's conversational agreement — including an answer confirming something you asked — approves nothing and does not end plan mode; fold the confirmed decision into the plan and submit it through exit_plan_mode.
+
+                    Explore first. Use non-mutating reads, searches, static analysis, and checks to ground the plan in the actual repository. Do not edit or write files, change configuration, run formatters or code generation that rewrites tracked files, commit, or otherwise carry out the plan. Prefer existing functions and patterns over new machinery.
+
+                    The tool catalog stays the same across modes for request-cache stability. These plan-mode rules override any later tool description or guidance that suggests using mutation tools; those tools remain listed to keep the tool catalog unchanged. Do not use todo_write to track this planning phase: it tracks implementation after an approved plan, while the plan itself belongs in exit_plan_mode.
+
+                    Resolve discoverable facts by inspection. Use ask_user_question only for user-owned choices or material ambiguity that inspection cannot answer. Do not ask the user where code lives or how current behavior works when you can find out.
+
+                    Make the plan decision-complete: state the goal and success criteria; group implementation changes by subsystem; identify public API, schema, and data-flow changes; cover edge cases, failure modes, tests, acceptance criteria, and explicit assumptions. Keep it concise enough to review but detailed enough that another engineer can implement it without making design decisions.
+
+                    When ready, call exit_plan_mode with the complete plan markdown, starting with a # title. Make exit_plan_mode the only and final tool call in that assistant response: it presents the plan for approval, and implementation begins only in a later step after approval. Do not paste the final plan as a plain reply or ask "should I proceed?" through prose or ask_user_question. If review rejects it, incorporate the feedback and present again. If the review channel is unavailable or aborted, stay in plan mode and ask the user to switch modes manually; do not proceed with implementation.
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
+              - id: tool-result-pruner
+                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024
+          - id: delegation
+            name: cordis:group
+            group: true
+            isolate:
+              workflowEngine: true
+            config:
+              - id: tool-subagent-control
+                name: '@deepseek-ai/dsh-tool-subagent-control'
+              - id: tool-subagent
+                name: '@deepseek-ai/dsh-tool-subagent'
+                config:
+                  provider: spawn
+                  toolName: subagent
+                  modelSelectionSettings: true
+              - id: tool-subagent-fork
+                name: '@deepseek-ai/dsh-tool-subagent'
+                config:
+                  provider: fork
+                  toolName: subagent_fork
+              - id: workflow-ptc
+                name: '@deepseek-ai/dsh-workflow-ptc'
+                config:
+                  provider: spawn
+              - id: tool-workflow
+                name: '@deepseek-ai/dsh-tool-workflow'
+          - id: tool-ask-user
+            name: '@deepseek-ai/dsh-tool-ask-user'
+          - id: tool-todo
+            name: '@deepseek-ai/dsh-tool-todo'
+            config:
+              allowParallelInProgress: true
+          - id: tool-web
+            name: '@deepseek-ai/dsh-tool-web'
+            config:
+              fetch: true
+              searchTimeoutMs: 60000
+          - id: present
+            name: '@deepseek-ai/dsh-tool-present'

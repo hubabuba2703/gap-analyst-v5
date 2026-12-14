@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "GAP analyst targets",
+    "description": "Chooses the systems a GAP-analysis run compares (two or more): a name for each system and the repositories picked for it from the SberTroika repository settings, in a window the GAP analyst v5 composer opens on request and hands to that session's agent. Resolving code paths needs the csdd-analyst-v7 bundle.",
+    "detail": "docs/DETAIL.md"
+  }
+}
