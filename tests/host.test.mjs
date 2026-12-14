@@ -136,6 +136,16 @@ check(
   })(),
 )
 
+const problem = module.repositoriesProblem()
+check('dependency: problem names the missing bundle', problem.name === 'dsh-csdd-analyst-v7', problem.name)
+check('dependency: problem names the missing tool', problem.reason.includes('csdd_repositories_prepare'), problem.reason)
+check(
+  'dependency: problem carries the repository address',
+  problem.reason.includes('https://github.com/hubabuba2703/csdd-analyst-v7'),
+  problem.reason,
+)
+check('dependency: problem says the GAP bundle need not be reinstalled', problem.reason.includes('переустанавливать'), problem.reason)
+
 console.log('')
 if (failures.length === 0) {
   console.log('ALL CHECKS PASSED')

@@ -21,6 +21,10 @@
 1. `csdd-analyst-v7` (пакет `dsh-csdd-analyst-v7`);
 2. этот бандл (`dsh-gap-analyst-v5`).
 
+Обратный порядок тоже рабочий: GAP встанет и будет виден, а после установки
+`csdd-analyst-v7` заработает без переустановки — зависимость проверяется при вызове
+`gap_targets`, а не при старте.
+
 Зависимость объявлена в `package.json` (`peerDependencies.dsh-csdd-analyst-v7`) и
 проверяется в работе: без инструмента `csdd_repositories_prepare` вызов
 `gap_targets` возвращает проблему с просьбой установить `csdd-analyst-v7`, и прогон
@@ -33,11 +37,20 @@
 
 ## Установка
 
-Plugins → **Add plugin** → каталог этого пакета. Или через `plugin_manager`,
-`install_bundle` с тем же каталогом.
+Три равноценных способа — агент или человек выбирает любой:
 
-Установка прямо из GitHub (`install_bundle` с git-ссылкой) требует `git` в системе.
-Если `git` нет — скачайте архив репозитория и укажите распакованную папку.
+```text
+# 1) без git, по архиву тега (работает на любой машине)
+https://github.com/hubabuba2703/gap-analyst-v5/archive/refs/tags/v5.0.1.tar.gz
+# 2) если в системе есть git
+github:hubabuba2703/gap-analyst-v5#v5.0.1
+# 3) локальная папка
+Plugins → Add plugin → каталог этого пакета
+```
+
+Всё это — `plugin_manager` `install_bundle` с указанным target. Пошаговый промпт для
+агента (включая установку `csdd-analyst-v7`) и таблица ответов инструмента — в
+[INSTALL.md](INSTALL.md).
 
 ## Данные
 

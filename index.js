@@ -36,9 +36,11 @@ const TARGETS_FILE = 'gap-targets.json'
 const REPOSITORIES_FILE = 'csdd-repositories.json'
 const PRESET_ID = 'gap-analyst-v5'
 // The bundle that owns the repository cards and the tool that resolves their
-// paths. The GAP preset cannot run without it, so `gap_targets` reports it.
+// paths. The GAP preset cannot run without it, so `gap_targets` reports it
+// together with the address a person can hand to an agent.
 const REPOSITORIES_TOOL = 'csdd_repositories_prepare'
 const REPOSITORIES_BUNDLE = 'dsh-csdd-analyst-v7'
+const REPOSITORIES_URL = 'https://github.com/hubabuba2703/csdd-analyst-v7'
 const SESSION_LIMIT = 50
 const NAME_LIMIT = 120
 const FOCUS_LIMIT = 500
@@ -225,6 +227,17 @@ export function repositoriesToolAvailable(tools, agent) {
     return tools.get(REPOSITORIES_TOOL, agent) !== undefined
   } catch {
     return true
+  }
+}
+
+/** The `problems` entry that names the missing bundle and where to get it. */
+export function repositoriesProblem() {
+  return {
+    name: REPOSITORIES_BUNDLE,
+    reason:
+      'не установлен бандл «CSDD-аналитик v7» — нет инструмента csdd_repositories_prepare, ' +
+      `поэтому пути к коду получить не из чего. Установи бандл csdd-analyst-v7 (${REPOSITORIES_URL}) ` +
+      'и повтори прогон: переустанавливать GAP-бандл не нужно.',
   }
 }
 
@@ -453,12 +466,7 @@ function registerTool(tools) {
       const cards = await readCards()
       const problems = cardProblems(entry.systems, cards)
       if (!repositoriesToolAvailable(tools, exec && exec.agent)) {
-        problems.push({
-          name: REPOSITORIES_BUNDLE,
-          reason:
-            'не установлен бандл «CSDD-аналитик v7» — нет инструмента csdd_repositories_prepare, ' +
-            'поэтому пути к коду получить не из чего. Попроси человека установить csdd-analyst-v7 и повтори прогон.',
-        })
+        problems.push(repositoriesProblem())
       }
       return {
         configured: true,
